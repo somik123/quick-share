@@ -1,115 +1,98 @@
-[![Docker Image Build](https://github.com/somik123/quick-share/actions/workflows/main.yaml/badge.svg)](https://github.com/somik123/quick-share/actions/workflows/main.yaml)
-
 # quick-share
-A online chat like interface for quickly sharing text/links/files with other devices
 
+A clipboard between your devices that works in any browser. Open a **topic** by name on your phone and your PC, paste text, code, images or files on one, and copy them on the other. New messages show up straight away.
 
-### Installation
-Copy/download the `docker-compose.yml` file and run it. You do not require any of the other source files unless you want to build the image yourself.
-```
-curl -o docker-compose.yml https://raw.githubusercontent.com/somik123/quick-share/main/docker-compose.yml
-```
+- **Topics** with an optional password. Each device remembers the topics it has opened.
+- **Markdown messages**, written in a rich editor (formatting from web pages and Word is kept) or as plain text. Code blocks get syntax highlighting and a copy button. **Copy** puts both formatted and plain text on the clipboard; **Copy Markdown** copies the source.
+- **Files and images** up to 100 MB, stored in their own Docker volume. Images are scaled down to 1024 px, and their metadata (such as GPS) is removed.
+- **Optional end-to-end encryption** for each message: the browser encrypts the text and attachments with a passphrase (PBKDF2-SHA256, 600,000 rounds → AES-GCM) that the server never receives.
+- **Expiry** from 5 minutes to 10 years.
+- **Abuse protection:** rate limits, automatic IP blocks that get longer each time, an allowlist, and an optional country filter through [ip2country](https://github.com/somik123/ip2country).
+- **Admin area:** topics (empty ones are flagged), files, messages with their IPs, blocks, activity, logs and the active settings. Optional TOTP second factor.
 
-Edit the file with your favorit editor to set all the environment variables in the docker-compose file, including the admin username/password:
+The server is one Go program (SQLite, no outside services), with the Vue frontend built into it. The image is about 20 MB, has no shell, and runs as a non-root user.
 
-| Env vars | Details |
-|----------|---------|
-| `QUICKSHARE_DB_NAME` | Database name. Database will be saved to ./db folder. Tables will be autocreated on boot (if not exist) |
-| `QUICKSHARE_DB_USER` | Database usernme |
-| `QUICKSHARE_DB_PASS` | Database password |
-| `FILESHARE_SITE_FULL_URL` | Homepage for https://github.com/somik123/link-shortener-file-share |
-| `IMAGESHARE_SITE_FULL_URL` | Homepage url for https://github.com/somik123/mini-image-host |
-| `QUICKSHARE_USER` | Admin username to manage all message boxes and messages |
-| `QUICKSHARE_PASS` | Admin password |
-| `QUICKSHARE_PASS_HIDE` | Set this to "yes" to disable printing the password to logs when starting up the app |
+## Run it
 
-Once done, save the file and run the following command from the same folder as your `docker-compose.yml` file.
-```
+```sh
+cp .env.example .env        # set PUBLIC_URL and the admin login; everything else has defaults
 docker compose up -d
 ```
 
-The website will be on port `6980` on the server you run it on. Use nginx proxy to secure it with https.
+Data lives in three named volumes: `quickshare_db` (the database and the generated secret key), `quickshare_files` (uploads) and `quickshare_logs`.
 
-<br>
+No port is published. Put the app behind your HTTPS reverse proxy: uncomment the `networks` lines in `docker-compose.yml` with the proxy's Docker network, then send the site to `http://quick-share:8080`.
 
-### DB Manager
+To try it on your own machine, publish port 8080 (`HTTP_PUBLISH_PORT`) and use plain HTTP:
 
-Access the H2 database console on `SITE_FULL_URL/h2-QUICKSHARE_DB_NAME` where `SITE_FULL_URL` is your website's home address and `QUICKSHARE_DB_NAME` is what you defined in your `docker-compose.yml` file. 
-
-So if your website url is `http://example.com/` and you named your db `XYgPZX7WCiW` your H2 console url is `http://example.com/h2-XYgPZX7WCiW`
-
-At the login page:
-
-| Title | Value |
-|-------|-------|
-|Driver Class:| org.h2.Driver |
-|JDBC URL:| jdbc:h2:file:./db/`QUICKSHARE_DB_NAME` |
-|User Name:| `QUICKSHARE_DB_USER` |
-|Password:| `QUICKSHARE_DB_PASS` |
-
-> Note: Replace `QUICKSHARE_DB_NAME`, `QUICKSHARE_DB_USER` and `QUICKSHARE_DB_PASS` with what you defined in your `docker-compose.yml` file.
-
-<br>
-
-<details>
-<summary><b>MySQL DB Manager</b> (Depricated)</summary>
-PhpMyAdmin database manager is disabled by default in the `docker-compose.yml` file. It provides a simple way to troubleshoot or edit your bucket database but use it at your own risk.
-
-To use it, copy paste the following code block at the bottom of your `docker-compose.yml` file and run the `docker compose up -d` command.
-
+```sh
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d     # http://localhost:8080
 ```
-  db_manager:
-    image: phpmyadmin
-    container_name: phpmyadmin
-    restart: unless-stopped
-    environment:
-      TZ: Asia/Singapore
-      PMA_HOST: db
-    ports:
-      - 6988:80
-    depends_on:
-      - db
-    links:
-      - db
+
+To build from source instead of pulling the image, add `-f docker-compose.build.yml` and `--build`.
+
+### Admin login
+
+Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env`. It is better to store a hash than the password itself:
+
+```sh
+docker run --rm -i somik123/quick-share hash-password      # type the password, then Enter
 ```
-It is available on port `6988` once it is up. 
 
-<br>
-</details>
+Put the hash in `.env` **in single quotes** (or with each `$` written as `$$`), because Compose treats `$` as a variable: `ADMIN_PASSWORD='$argon2id$v=19$...'`.
 
-### Screenshots
+For a second factor, `docker run --rm somik123/quick-share totp-setup` prints a secret for `ADMIN_TOTP_SECRET` and a link to add to an authenticator app.
 
-<img src="https://raw.githubusercontent.com/somik123/quick-share/main/screenshots/1.png">
+### nginx
 
-<img src="https://raw.githubusercontent.com/somik123/quick-share/main/screenshots/2.png">
+```nginx
+location / {
+    proxy_pass http://quick-share:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 110m;              # at least MAX_FILE_MB
+}
+location ~ ^/api/topics/[^/]+/events$ {     # live updates (Server-Sent Events)
+    proxy_pass http://quick-share:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+}
+```
 
-<br>
+The app trusts `X-Forwarded-For` only from `TRUSTED_PROXIES`, which defaults to the private ranges where a proxy in Docker sits. If live updates can't get through a proxy, the page falls back to checking every 30 seconds.
 
-### To-do list
-- [x] Add embeded database support (using h2 db).
-- [x] Add env variables for db settings.
-- [x] Ability to upload files 
-- [x] Able to delete messages.
-- [x] Add file upload & share feature using https://github.com/somik123/link-shortener-file-share
-- [x] Add image upload & share feature using https://github.com/somik123/mini-image-host
-- [x] Expire/delete the messages after predefined time.
-- [x] Add option to encrypt each message with a password.
-- [x] Add input validations for message box name & message expiry.
-- [x] Add a favicon icon.
-- [x] Allow attaching images.
-- [x] Add max text length for messages.
-- [x] Add message text length counter for messages.
-- [x] Set message boxes max height.
-- [x] Add a footer.
-- [x] Add option to share message box without typing in the message box name.
-- [x] Add ability to open message in larger view.
-- [x] Add gravater for users.
-- [x] Make the UI look more like a forum.
-- [x] Change the date/times to be relative.
-- [x] Add username and message box name filters to prevent misuse.
-- [x] Save the username in a cookie to remember it.
-- [x] Add copy message button.
-- [x] Add admin login.
-- [x] Allow admin to manage all message boxes & messages.
-- [ ] Add flag to enable only admin to create message boxes.
-- [ ] Test for vulnerabilities.
+## Settings
+
+All settings are environment variables, read from `.env`. Every one has a default. [.env.example](.env.example) lists them all, with their defaults and what they do. The admin area shows the active values, with secrets hidden.
+
+Notes:
+
+- Encryption and the formatted **Copy** need HTTPS or `localhost`, because browsers only allow them there. Over plain HTTP the app still works, but the Encrypt button is off.
+- Anyone who guesses the name of a topic with no password can read it. Set `REQUIRE_TOPIC_PASSWORD=true` to make passwords required for new topics.
+- The admin can see and delete everything except what is inside encrypted messages and files.
+
+## Development
+
+Everything builds and runs in Docker. Nothing needs to be installed except Docker itself.
+
+```sh
+# backend tests
+docker run --rm -v "$PWD/backend:/src:ro" golang:1.27-alpine sh -c \
+  "apk add --no-cache gcc musl-dev >/dev/null && cp -r /src /app && cd /app && go vet ./... && go test ./..."
+# frontend tests
+docker run --rm -v "$PWD/frontend:/src:ro" node:22-alpine sh -c \
+  "mkdir /app && cd /src && cp -r index.html vite.config.js package.json package-lock.json public src /app/ && cd /app && npm ci && npm test"
+# image + end-to-end smoke test
+docker build -t quick-share:test . && bash scripts/smoke-test.sh quick-share:test
+```
+
+On every push, CI runs these tests. From `main` it also builds `linux/amd64` and `linux/arm64` images and pushes them as `somik123/quick-share:latest` and `:<short sha>`.
+
+The previous Spring Boot version is on the `v0.7-legacy` branch.
+
+## License
+
+See [LICENSE](LICENSE).

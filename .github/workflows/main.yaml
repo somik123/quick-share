@@ -1,29 +1,58 @@
-name: Docker Image Build
+name: Test, build and push the image
 on:
   push
 
 jobs:
-  build-and-push-image:
+  test-build-push:
     runs-on: ubuntu-latest
 
     steps:
-      # Step 1 ==> Checkout code
-      - 
-        name: Checkout the code from github repo
-        uses: actions/checkout@v7
+      - name: Check out the code
+        uses: actions/checkout@v5
 
-      # Step 2 ==> Docker login
-      - 
-        name: Login to Docker Hub
-        uses: docker/login-action@v4
+      # Unit tests, in containers as in the README
+      - name: Backend tests (go vet, go test)
+        run: |
+          docker run --rm -v "$PWD/backend:/src:ro" golang:1.27-alpine sh -c \
+            "apk add --no-cache gcc musl-dev >/dev/null && cp -r /src /app && cd /app && go vet ./... && go test ./..."
+      - name: Frontend tests (vitest)
+        run: |
+          docker run --rm -v "$PWD/frontend:/src:ro" node:22-alpine sh -c \
+            "mkdir /app && cd /src && cp -r index.html vite.config.js package.json package-lock.json public src /app/ && cd /app && npm ci --no-audit --no-fund && npm test"
+
+      # Build the amd64 image and run the smoke test against it
+      - name: Build test image
+        run: docker build --build-arg RUN_TESTS=false -t quick-share:test .
+      - name: Smoke test
+        run: bash scripts/smoke-test.sh quick-share:test
+
+      # main only: build amd64 + arm64 and push :latest and :<short sha>
+      - name: Set up QEMU (arm64 emulation)
+        if: github.ref == 'refs/heads/main'
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Docker Buildx
+        if: github.ref == 'refs/heads/main'
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      
-      # Step 3 ==> Docker build and push
-      -
-        name: Build and push
-        uses: docker/build-push-action@v7
+      - name: Short commit SHA
+        if: github.ref == 'refs/heads/main'
+        id: sha
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Build and push
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
         with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: RUN_TESTS=false
           push: true
-          tags: somik123/quick-share:latest
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/quick-share:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/quick-share:${{ steps.sha.outputs.short }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

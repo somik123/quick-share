@@ -1,14 +1,15 @@
-HELP.md
-target/
-!.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
+# Frontend build output and dependencies
+frontend/node_modules/
+frontend/dist/
 
-### VS Code ###
+# The frontend build is copied here only inside the Docker build
+backend/web/dist/*
+!backend/web/dist/.gitkeep
+
+# Local settings and data from test runs
+.env
+data/
+
+# Editors
 .vscode/
-
-### Data dirs ###
-data/db/**
-!data/db/db_goes_here.txt
-data/logs/**
-!data/logs/logs_goes_here.txt
+.idea/
