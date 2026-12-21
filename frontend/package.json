@@ -1,0 +1,36 @@
+{
+  "name": "quick-share-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web frontend for quick-share (built to static files, served by the Go backend)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tiptap/extension-image": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "@tiptap/vue-3": "^3.35.3",
+    "bootstrap": "^5.3.9",
+    "bootstrap-icons": "^1.13.2",
+    "dompurify": "^3.5.1",
+    "highlight.js": "^11.13.0",
+    "markdown-it": "^15.1.1",
+    "turndown": "^7.2.5",
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.6"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.2",
+    "jsdom": "^31.3.0",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

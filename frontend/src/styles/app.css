@@ -1,0 +1,246 @@
+body {
+  min-height: 100vh;
+}
+
+/* ---------- messages ---------- */
+.message-card {
+  border-radius: 0.6rem;
+}
+.message-card .msg-body {
+  overflow-wrap: anywhere;
+  font-size: 0.97rem;
+}
+.message-card .msg-body.collapsed {
+  max-height: 22rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent);
+  mask-image: linear-gradient(to bottom, #000 75%, transparent);
+}
+.msg-body > :last-child {
+  margin-bottom: 0;
+}
+.msg-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.35rem;
+}
+.msg-body blockquote {
+  border-left: 3px solid var(--bs-border-color);
+  padding-left: 0.8rem;
+  color: var(--bs-secondary-color);
+}
+.msg-body table {
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+}
+.msg-body th,
+.msg-body td {
+  border: 1px solid var(--bs-border-color);
+  padding: 0.25rem 0.5rem;
+}
+.msg-body :not(pre) > code {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+}
+.avatar {
+  border-radius: 0.4rem;
+  background: var(--bs-tertiary-bg);
+  flex: none;
+}
+
+/* ---------- code blocks ---------- */
+.code-block {
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.45rem;
+  margin-bottom: 1rem;
+  overflow: hidden;
+}
+.code-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.15rem 0.25rem 0.15rem 0.7rem;
+  background: var(--bs-tertiary-bg);
+  border-bottom: 1px solid var(--bs-border-color);
+  font-size: 0.8rem;
+}
+.code-lang {
+  color: var(--bs-secondary-color);
+  font-family: var(--bs-font-monospace);
+}
+.code-copy {
+  --bs-btn-padding-y: 0.05rem;
+  --bs-btn-font-size: 0.8rem;
+  color: var(--bs-secondary-color);
+}
+.code-copy:hover {
+  color: var(--bs-body-color);
+}
+.code-block pre {
+  margin: 0;
+  padding: 0.7rem;
+  max-height: 32rem;
+  overflow: auto;
+  background: var(--qs-code-bg);
+}
+.code-block code {
+  font-size: 0.85rem;
+  white-space: pre;
+}
+
+/* highlight.js colours (light and dark) */
+:root,
+[data-bs-theme='light'] {
+  --qs-code-bg: #f6f8fa;
+  --hl-comment: #6a737d;
+  --hl-keyword: #d73a49;
+  --hl-string: #032f62;
+  --hl-number: #005cc5;
+  --hl-title: #6f42c1;
+  --hl-attr: #22863a;
+  --hl-meta: #e36209;
+}
+[data-bs-theme='dark'] {
+  --qs-code-bg: #161b22;
+  --hl-comment: #8b949e;
+  --hl-keyword: #ff7b72;
+  --hl-string: #a5d6ff;
+  --hl-number: #79c0ff;
+  --hl-title: #d2a8ff;
+  --hl-attr: #7ee787;
+  --hl-meta: #ffa657;
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-type {
+  color: var(--hl-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--hl-string);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable,
+.hljs-template-variable {
+  color: var(--hl-number);
+}
+.hljs-title,
+.hljs-section,
+.hljs-function .hljs-title {
+  color: var(--hl-title);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-built_in {
+  color: var(--hl-attr);
+}
+.hljs-meta,
+.hljs-deletion {
+  color: var(--hl-meta);
+}
+
+/* ---------- composer ---------- */
+.composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  background: var(--bs-body-bg);
+  border-top: 1px solid var(--bs-border-color);
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+.composer textarea.form-control {
+  font-family: var(--bs-font-monospace);
+  font-size: 0.9rem;
+  min-height: 7rem;
+  max-height: 45vh;
+}
+.rich-editor {
+  min-height: 7rem;
+  max-height: 45vh;
+  overflow-y: auto;
+  cursor: text;
+}
+.rich-editor .ProseMirror {
+  outline: none;
+  min-height: 6rem;
+}
+.rich-editor .ProseMirror p {
+  margin-bottom: 0.4rem;
+}
+.rich-editor .ProseMirror pre {
+  background: var(--qs-code-bg);
+  padding: 0.6rem;
+  border-radius: 0.35rem;
+}
+.rich-editor .ProseMirror img {
+  max-width: 100%;
+  max-height: 12rem;
+}
+.rich-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--bs-secondary-color);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.toolbar .btn {
+  --bs-btn-padding-x: 0.45rem;
+  --bs-btn-padding-y: 0.15rem;
+}
+.toolbar .btn.active {
+  background: var(--bs-secondary-bg);
+}
+.attachment {
+  font-size: 0.85rem;
+}
+
+/* ---------- misc ---------- */
+.qs-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 1050;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh 1rem 1rem;
+}
+.qs-modal {
+  width: 100%;
+  max-width: 28rem;
+}
+.toast-copied {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1100;
+}
+.table-admin td,
+.table-admin th {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.log-view {
+  font-size: 0.78rem;
+  max-height: 70vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
