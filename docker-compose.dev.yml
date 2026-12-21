@@ -1,0 +1,10 @@
+# Development / LAN testing only: publishes the app on a port and turns on DEV_ENV (cookies without
+# Secure, so plain http://localhost works). Never on a public server.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# (add -f docker-compose.build.yml and --build to build from source)
+services:
+  quick-share:
+    ports:
+      - "${HTTP_PUBLISH_PORT:-8080}:8080"
+    environment:
+      DEV_ENV: "true"
