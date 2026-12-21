@@ -5,7 +5,7 @@ import MessageCard from '../components/MessageCard.vue'
 import MessageComposer from '../components/MessageComposer.vue'
 import { api, topicPath } from '../lib/api.js'
 import { config } from '../lib/config.js'
-import { rememberTopic, forgetTopic } from '../lib/device.js'
+import { rememberTopic, forgetTopic, recentTopics } from '../lib/device.js'
 import { TopicLive } from '../lib/live.js'
 import { copyText } from '../lib/clipboard.js'
 import { now } from '../lib/clock.js'
@@ -183,6 +183,15 @@ function createMissing() {
   router.push({ path: '/', query: { create: topic.value } })
 }
 
+// A missing topic this device had opened before: it expired or was deleted (by its users or the admin).
+const remembered = computed(() => state.value === 'missing' && recentTopics().some((t) => t.name === topic.value))
+
+function forgetMissing() {
+  forgetTopic(topic.value)
+  showToast(`Removed ${topic.value} from this device`)
+  router.push('/')
+}
+
 function onPosted(m) {
   merge([m])
   scrollToBottom()
@@ -243,8 +252,19 @@ onBeforeUnmount(() => live?.stop())
       </form>
 
       <div v-else-if="state === 'missing'" class="alert alert-info">
-        There’s no topic called <strong>{{ topic }}</strong>.
-        <a href="#" @click.prevent="createMissing">Create one on the start page.</a>
+        <p v-if="remembered" class="mb-2">
+          The topic <strong>{{ topic }}</strong> no longer exists. It may have expired, or been deleted by its users or the admin.
+        </p>
+        <p v-else class="mb-2">There’s no topic called <strong>{{ topic }}</strong>.</p>
+        <div class="d-flex flex-wrap gap-2">
+          <button v-if="config.allow_topic_create" type="button" class="btn btn-sm btn-primary" @click="createMissing">
+            <i class="bi bi-plus-lg"></i> {{ remembered ? 'Create it again' : 'Create it' }}
+          </button>
+          <button v-if="remembered" type="button" class="btn btn-sm btn-outline-secondary" @click="forgetMissing">
+            <i class="bi bi-x-lg"></i> Remove from this device
+          </button>
+          <RouterLink v-else to="/" class="btn btn-sm btn-outline-secondary">Start page</RouterLink>
+        </div>
       </div>
 
       <div v-else-if="state === 'error'" class="alert alert-danger">

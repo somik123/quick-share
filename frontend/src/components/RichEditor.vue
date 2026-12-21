@@ -126,6 +126,7 @@ defineExpose({
         @change="setLang">
         <option v-for="l in LANGS" :key="l" :value="l">{{ l || 'auto' }}</option>
       </select>
+      <slot name="toolbar-end" />
     </div>
     <div class="rich-editor form-control position-relative p-1" @click="editor?.commands.focus()">
       <div v-if="isEmpty" class="position-absolute text-body-secondary px-2 py-1 pe-none">{{ placeholder }}</div>

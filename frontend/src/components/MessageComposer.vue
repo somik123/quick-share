@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue'
 import RichEditor from './RichEditor.vue'
+import ComposerTools from './ComposerTools.vue'
 import PassphraseDialog from './PassphraseDialog.vue'
 import { config } from '../lib/config.js'
 import { api, topicPath, uploadFile, fileUrl } from '../lib/api.js'
@@ -292,37 +293,17 @@ onBeforeUnmount(() => attachments.value.forEach((a) => a.localUrl && URL.revokeO
 
 <template>
   <section class="composer" aria-label="New message">
-    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-      <div class="btn-group btn-group-sm" role="group" aria-label="Editor mode">
-        <button type="button" class="btn" :class="mode === 'rich' ? 'btn-secondary' : 'btn-outline-secondary'"
-          title="Formatted: what you see is what you get" @click="switchMode('rich')">
-          <i class="bi bi-fonts"></i> Rich
-        </button>
-        <button type="button" class="btn" :class="mode === 'text' ? 'btn-secondary' : 'btn-outline-secondary'"
-          title="Plain text: type Markdown yourself" @click="switchMode('text')">
-          <i class="bi bi-markdown"></i> Text
-        </button>
-      </div>
-      <span class="flex-grow-1"></span>
-      <button type="button" class="btn btn-sm btn-outline-secondary" title="Attach a picture" @click="pick('image')">
-        <i class="bi bi-image"></i><span class="d-none d-md-inline"> Picture</span>
-      </button>
-      <button type="button" class="btn btn-sm btn-outline-secondary" title="Attach a file" @click="pick('file')">
-        <i class="bi bi-paperclip"></i><span class="d-none d-md-inline"> File</span>
-      </button>
-      <button type="button" class="btn btn-sm" :class="encrypt ? 'btn-warning' : 'btn-outline-secondary'"
-        :disabled="!canEncrypt" :title="canEncrypt ? 'Encrypt this message with a passphrase' : 'Encryption needs HTTPS'"
-        @click="toggleEncrypt">
-        <i class="bi" :class="encrypt ? 'bi-lock-fill' : 'bi-unlock'"></i>
-        <span class="d-none d-md-inline"> {{ encrypt ? 'Encrypted' : 'Encrypt' }}</span>
-      </button>
-      <input ref="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
-        @change="onPicked($event, 'image')" />
-      <input ref="fileInput" type="file" multiple hidden @change="onPicked($event, 'file')" />
-    </div>
+    <input ref="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+      @change="onPicked($event, 'image')" />
+    <input ref="fileInput" type="file" multiple hidden @change="onPicked($event, 'file')" />
 
     <RichEditor v-if="mode === 'rich'" ref="rich" :topic="topic"
-      placeholder="Paste or write here… (Ctrl+Enter to post)" @paste-files="addFiles($event, 'auto')" @submit="post" />
+      placeholder="Paste or write here… (Ctrl+Enter to post)" @paste-files="addFiles($event, 'auto')" @submit="post">
+      <template #toolbar-end>
+        <ComposerTools :mode="mode" :encrypt="encrypt" :can-encrypt="canEncrypt"
+          @mode="switchMode" @pick="pick" @encrypt="toggleEncrypt" />
+      </template>
+    </RichEditor>
     <div v-else>
       <div class="toolbar btn-toolbar gap-1 mb-1" role="toolbar" aria-label="Markdown">
         <div class="btn-group btn-group-sm">
@@ -342,6 +323,8 @@ onBeforeUnmount(() => attachments.value.forEach((a) => a.localUrl && URL.revokeO
           <button type="button" class="btn btn-outline-secondary" title="Quote" aria-label="Quote" @click="prefixLines('> ')"><i class="bi bi-quote"></i></button>
           <button type="button" class="btn btn-outline-secondary" title="Link" aria-label="Link" @click="textLink"><i class="bi bi-link-45deg"></i></button>
         </div>
+        <ComposerTools :mode="mode" :encrypt="encrypt" :can-encrypt="canEncrypt"
+          @mode="switchMode" @pick="pick" @encrypt="toggleEncrypt" />
       </div>
       <textarea ref="textarea" v-model="text" class="form-control" spellcheck="false"
         placeholder="Write Markdown here… **bold**, *italic*, ```code``` (Ctrl+Enter to post)" aria-label="Message (Markdown)"
