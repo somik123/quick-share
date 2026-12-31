@@ -45,27 +45,48 @@ const (
 
 func NewGeo(cfg *config.Config, log *slog.Logger, now func() time.Time) *Geo {
 	g := &Geo{
-		enabled: cfg.GeoAPIURL != "" && len(cfg.AllowedCountries) > 0,
-		url:     cfg.GeoAPIURL,
-		allowed: cfg.AllowedCountries,
-		client:  &http.Client{Timeout: 3 * time.Second},
-		log:     log,
-		now:     now,
-		cache:   map[netip.Addr]geoEntry{},
+		client: &http.Client{Timeout: 3 * time.Second},
+		log:    log,
+		now:    now,
+		cache:  map[netip.Addr]geoEntry{},
 	}
-	if g.enabled {
-		log.Info("country filter on", "allowed", strings.Join(cfg.AllowedCountries, ","))
-	}
+	g.Configure(cfg)
 	return g
 }
 
+// Configure applies GEO_API_URL and ALLOWED_COUNTRIES (compose settings, so in practice at start;
+// Apply calls it again on every settings save, which changes nothing here).
+func (g *Geo) Configure(cfg *config.Config) {
+	enabled := cfg.GeoAPIURL != "" && len(cfg.AllowedCountries) > 0
+	g.mu.Lock()
+	changed := enabled != g.enabled || cfg.GeoAPIURL != g.url || !slices.Equal(cfg.AllowedCountries, g.allowed)
+	g.enabled, g.url, g.allowed = enabled, cfg.GeoAPIURL, slices.Clone(cfg.AllowedCountries)
+	if changed {
+		clear(g.cache)
+		g.downUntil = time.Time{}
+	}
+	g.mu.Unlock()
+	if changed && enabled {
+		g.log.Info("country filter on", "allowed", strings.Join(cfg.AllowedCountries, ","))
+	} else if changed {
+		g.log.Info("country filter off")
+	}
+}
+
 // Enabled tells whether the filter is on.
-func (g *Geo) Enabled() bool { return g.enabled }
+func (g *Geo) Enabled() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.enabled
+}
 
 // Allowed is false only when ip is known to be outside the allowed countries. Private and loopback
 // addresses are always allowed.
 func (g *Geo) Allowed(ip netip.Addr) bool {
-	if !g.enabled || !ip.IsValid() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+	g.mu.Lock()
+	enabled, url, allowedList := g.enabled, g.url, g.allowed
+	g.mu.Unlock()
+	if !enabled || !ip.IsValid() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return true
 	}
 	now := g.now()
@@ -80,7 +101,7 @@ func (g *Geo) Allowed(ip netip.Addr) bool {
 	}
 	g.mu.Unlock()
 
-	countries, err := g.lookup(ip)
+	countries, err := g.lookup(url, ip)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err != nil {
@@ -92,7 +113,7 @@ func (g *Geo) Allowed(ip netip.Addr) bool {
 	}
 	allowed := len(countries) == 0 // unknown IPs are let in
 	for _, c := range countries {
-		if slices.Contains(g.allowed, c) {
+		if slices.Contains(allowedList, c) {
 			allowed = true
 		}
 	}
@@ -106,8 +127,8 @@ func (g *Geo) Allowed(ip netip.Addr) bool {
 	return allowed
 }
 
-func (g *Geo) lookup(ip netip.Addr) ([]string, error) {
-	resp, err := g.client.Get(g.url + "/" + ip.String())
+func (g *Geo) lookup(url string, ip netip.Addr) ([]string, error) {
+	resp, err := g.client.Get(url + "/" + ip.String())
 	if err != nil {
 		return nil, err
 	}

@@ -15,7 +15,7 @@ import (
 )
 
 type Cleaner struct {
-	Cfg   *config.Config
+	Cfg   *config.Live
 	Store *store.Store
 	Guard *guard.Guard
 	Hub   *live.Hub
@@ -25,17 +25,17 @@ type Cleaner struct {
 	lastSweep time.Time
 }
 
-// Run calls RunOnce every CLEANUP_INTERVAL_MINUTES until ctx ends.
+// Run calls RunOnce every CLEANUP_INTERVAL_MINUTES (read again each round, so a change on the
+// Settings page applies from the next round) until ctx ends.
 func (c *Cleaner) Run(ctx context.Context) {
-	c.RunOnce()
-	t := time.NewTicker(time.Duration(c.Cfg.CleanupIntervalMinutes) * time.Minute)
-	defer t.Stop()
 	for {
+		c.RunOnce()
+		t := time.NewTimer(time.Duration(c.Cfg.Get().CleanupIntervalMinutes) * time.Minute)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return
 		case <-t.C:
-			c.RunOnce()
 		}
 	}
 }
@@ -92,12 +92,13 @@ func (c *Cleaner) RunOnce() {
 		} else if n > 0 {
 			c.Log.Info("cleanup: removed stray files from disk", "count", n)
 		}
-		logs.Prune(c.Cfg.LogDir, c.Cfg.LogRetentionDays, c.Cfg.TimeZone, now)
+		cfg := c.Cfg.Get()
+		logs.Prune(cfg.LogDir, cfg.LogRetentionDays, cfg.TimeZone, now)
 	}
 
 	empty := int64(0)
-	if c.Cfg.EmptyTopicDeleteDays > 0 {
-		n, err := c.Store.DeleteEmptyTopics(now.AddDate(0, 0, -c.Cfg.EmptyTopicDeleteDays).Unix())
+	if days := c.Cfg.Get().EmptyTopicDeleteDays; days > 0 {
+		n, err := c.Store.DeleteEmptyTopics(now.AddDate(0, 0, -days).Unix())
 		if err != nil {
 			c.Log.Error("cleanup: delete empty topics", "err", err)
 		}

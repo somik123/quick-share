@@ -31,16 +31,22 @@ func (s *sub) close() { s.once.Do(func() { close(s.closed) }) }
 
 // Hub keeps the open connections, per topic and per IP.
 type Hub struct {
+	mu       sync.Mutex // guards everything below
 	ping     time.Duration
 	maxPerIP int
-
-	mu     sync.Mutex
-	topics map[int64]map[*sub]struct{}
-	byIP   map[netip.Addr][]*sub
+	topics   map[int64]map[*sub]struct{}
+	byIP     map[netip.Addr][]*sub
 }
 
 func NewHub(ping time.Duration, maxPerIP int) *Hub {
 	return &Hub{ping: ping, maxPerIP: maxPerIP, topics: map[int64]map[*sub]struct{}{}, byIP: map[netip.Addr][]*sub{}}
+}
+
+// SetLimits changes the ping interval (for new connections) and the per-IP connection limit.
+func (h *Hub) SetLimits(ping time.Duration, maxPerIP int) {
+	h.mu.Lock()
+	h.ping, h.maxPerIP = ping, maxPerIP
+	h.mu.Unlock()
 }
 
 // Publish sends ev to everyone watching the topic. A subscriber whose buffer is full misses it; it
@@ -122,7 +128,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, topic int64, ip neti
 	if rc.Flush() != nil {
 		return
 	}
-	ticker := time.NewTicker(h.ping)
+	h.mu.Lock()
+	ping := h.ping
+	h.mu.Unlock()
+	ticker := time.NewTicker(ping)
 	defer ticker.Stop()
 	for {
 		select {

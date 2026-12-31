@@ -96,3 +96,18 @@ func (l *Limiter) Prune() {
 		}
 	}
 }
+
+// SetRate changes the allowance. Each key keeps what it has spent, capped at the new maximum.
+func (l *Limiter) SetRate(rate config.Rate) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if rate == l.rate {
+		return
+	}
+	now := l.now()
+	for _, b := range l.buckets {
+		l.refill(b, now)
+		b.tokens = min(b.tokens, float64(rate.N))
+	}
+	l.rate = rate
+}

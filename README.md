@@ -7,20 +7,22 @@ A clipboard between your devices that works in any browser. Open a **topic** by 
 - **Files and images** up to 100 MB, stored in their own Docker volume. Images are scaled down to 1024 px, and their metadata (such as GPS) is removed.
 - **Optional end-to-end encryption** for each message: the browser encrypts the text and attachments with a passphrase (PBKDF2-SHA256, 600,000 rounds → AES-GCM) that the server never receives.
 - **Expiry** from 5 minutes to 10 years.
-- **Abuse protection:** rate limits, automatic IP blocks that get longer each time, an allowlist, and an optional country filter through [ip2country](https://github.com/somik123/ip2country).
-- **Admin area:** topics (empty ones are flagged), files, messages with their IPs, blocks, activity, logs and the active settings. Optional TOTP second factor.
+- **Abuse protection:** rate limits, automatic IP blocks that get longer each time, an allowlist, and an optional country filter through [ip2country](https://github.com/somik123/ip2country), which runs in the same compose stack.
+- **Admin area:** topics (empty ones are flagged), files, messages with their IPs, blocks, activity, logs, and a Settings page where every setting is changed while the app runs. The admin account is created in the browser on first start; optional authenticator-app code.
 
 The server is one Go program (SQLite, no outside services), with the Vue frontend built into it. The image is about 20 MB, has no shell, and runs as a non-root user.
 
 ## Run it
 
-Every setting is in [docker-compose.yml](docker-compose.yml), already set to its default. Set at least `PUBLIC_URL` and the admin login, then:
+In [docker-compose.yml](docker-compose.yml), set `SETUP_KEY` to a long random string (at least 16 characters, e.g. `openssl rand -hex 24`) and `PUBLIC_URL` to the site's https address, then:
 
 ```sh
 docker compose up -d
 ```
 
-Data lives in three named volumes: `quickshare_db` (the database and the generated secret key), `quickshare_files` (uploads) and `quickshare_logs`.
+Open `<PUBLIC_URL>/admin`, enter the setup key, and create the admin account (see [Admin account](#admin-account)). You then land on **Admin > Settings**.
+
+Data lives in named volumes: `quickshare_db` (the database, which also holds the settings and the admin account, and the generated secret key), `quickshare_files` (uploads), `quickshare_logs`, and `quickshare_ip2country_db` (ip2country's data, for the [country filter](#country-filter)).
 
 The app is published on port 8080 of the host (change the left number under `ports` to use another). Put it behind your HTTPS reverse proxy, which connects to `http://<host IP>:8080`. The port serves plain HTTP, so the host should sit in a private network, with only the proxy reachable from the internet.
 
@@ -32,19 +34,23 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d     # http:
 
 To build from source instead of pulling the image, add `-f docker-compose.build.yml` and `--build`.
 
-### Admin login
+### Admin account
 
-Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `docker-compose.yml`. It is better to store a hash than the password itself:
+On first start there is no admin. `/admin` shows a setup page instead of a login form:
 
-```sh
-docker run --rm -i somik123/quick-share hash-password      # type the password, then Enter
-```
+1. Enter `SETUP_KEY` from `docker-compose.yml`. Without it set, setup stays locked. Wrong keys count against the admin-login rate limit and lead to an IP block like wrong passwords.
+2. Choose a username and a password (at least 12 characters). The password is stored as an argon2id hash in the database.
+3. Optionally add an authenticator app (time-based codes): the page shows a key to type or paste into the app, and a link that opens the app on a phone. One code from the app confirms it.
 
-In `docker-compose.yml`, write **each `$` in the hash as `$$`**, because Compose treats `$` as a variable: `ADMIN_PASSWORD: '$$argon2id$$v=19$$...'`.
+After that, `SETUP_KEY` isn't used any more and can be removed. **Admin > Account** changes the password (other admin sessions are logged out) and turns the authenticator code on, replaces it, or turns it off.
 
-The admin password, TOTP secret and `SECRET_KEY` then live in your `docker-compose.yml`, so keep the server's copy of that file private.
+**Locked out?** Set `ADMIN_RESET: "true"` in `docker-compose.yml` and run `docker compose up -d`. Only the admin account is removed: topics, files and settings stay. Set it up again at `/admin` with `SETUP_KEY`, then **remove `ADMIN_RESET`**, or the account is removed again at every start.
 
-For a second factor, `docker run --rm somik123/quick-share totp-setup` prints a secret for `ADMIN_TOTP_SECRET` and a link to add to an authenticator app.
+### Country filter
+
+The compose stack also runs [ip2country](https://github.com/somik123/ip2country) (container `quick-share-ip2country`, no published port). To let in only some countries, set `ALLOWED_COUNTRIES` in `docker-compose.yml` to their codes, e.g. `"SG,MY"`, and run `docker compose up -d`. Empty means off. The filter covers the whole site, `/admin` included, which is why it is set in compose and not on the Settings page: if you lock yourself out, empty `ALLOWED_COUNTRIES` and run `docker compose up -d` again.
+
+Private (LAN) addresses and the IPs on the admin's allowlist always get in. When ip2country is down, or still building its database after its first start (a few minutes), everyone gets in. It updates its data weekly by itself. To use an ip2country you already run elsewhere, point `GEO_API_URL` at it and remove the `ip2country` service.
 
 ### nginx
 
@@ -54,7 +60,7 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
-    client_max_body_size 110m;              # at least MAX_FILE_MB
+    client_max_body_size 110m;              # at least MAX_FILE_MB (Admin > Settings)
 }
 location ~ ^/api/topics/[^/]+/events$ {     # live updates (Server-Sent Events)
     proxy_pass http://<host IP>:8080;       # the published port
@@ -69,12 +75,17 @@ The app trusts `X-Forwarded-For` only from `TRUSTED_PROXIES`, which defaults to 
 
 ## Settings
 
-All settings are environment variables, set in the `environment` section of [docker-compose.yml](docker-compose.yml). It lists every one with its default and what it does; an empty value also means the default. The admin area shows the active values, with secrets hidden.
+Settings come from two places:
+
+- **`docker-compose.yml`** holds the few that matter at start-up or could lock you out if set wrong: `SETUP_KEY`, `PUBLIC_URL`, `DEV_ENV`, `TZ`, `TRUSTED_PROXIES`, `SECRET_KEY`, `ADMIN_RESET`, and the country filter (`ALLOWED_COUNTRIES`, `GEO_API_URL`). Change them there and run `docker compose up -d`.
+- **Admin > Settings** holds everything else: topics, messages, files and images, live updates and cleanup, rate limits and automatic blocks, log level and retention, admin session length. Each shows its default and what it does. Saved values are kept in the database and apply straight away, without a restart. An empty box goes back to the default.
+
+Setting one of the page settings as an environment variable has no effect (the log says so at start-up). The IP allowlist is under **Admin > Blocked IPs**.
 
 Notes:
 
 - Encryption and the formatted **Copy** need HTTPS or `localhost`, because browsers only allow them there. Over plain HTTP the app still works, but the Encrypt button is off.
-- Anyone who guesses the name of a topic with no password can read it. Set `REQUIRE_TOPIC_PASSWORD=true` to make passwords required for new topics.
+- Anyone who guesses the name of a topic with no password can read it. Turn on `REQUIRE_TOPIC_PASSWORD` in Admin > Settings to make passwords required for new topics.
 - The admin can see and delete everything except what is inside encrypted messages and files.
 
 ## Development

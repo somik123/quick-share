@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for a built quick-share image: starts it in a throwaway container and walks
-# create topic -> password check -> upload image -> post -> live event -> download -> delete -> admin.
+# create topic -> password check -> upload image -> post -> live event -> download -> delete ->
+# admin setup with SETUP_KEY -> admin pages -> a setting changed on the Settings page -> admin login.
 # Needs docker, curl and base64. Usage: scripts/smoke-test.sh [image]   (default quick-share:test)
 set -euo pipefail
 
@@ -27,7 +28,7 @@ fail() {
 ok() { echo "ok   $*"; }
 
 docker run -d --name "$NAME" -p 127.0.0.1::8080 \
-  -e DEV_ENV=true -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD=smoke-admin-pass \
+  -e DEV_ENV=true -e SETUP_KEY=smoke-setup-key-0123456789 \
   "$IMAGE" >/dev/null
 PORT="$(docker port "$NAME" 8080/tcp | head -1 | sed 's/.*://')"
 BASE="http://127.0.0.1:$PORT"
@@ -105,9 +106,16 @@ code="$(status DELETE "/api/topics/smoke-test/messages/$MSG_ID" "$A" -H "X-Delet
 [ "$code" = 200 ] || [ "$code" = 204 ] || fail "delete message: $code"
 ok "delete message"
 
-expect 200 "$(json POST /api/admin/login "$TMP/admin.jar" '{"username":"admin","password":"smoke-admin-pass","code":""}')" "admin login"
+expect 404 "$(status GET /api/admin/overview "$B")" "admin API before setup"
+expect 403 "$(json POST /api/setup/check "$B" '{"key":"not-the-setup-key"}')" "wrong setup key refused"
+expect 200 "$(json POST /api/setup "$TMP/admin.jar" '{"key":"smoke-setup-key-0123456789","username":"admin","password":"smoke-admin-pass","totp_secret":"","code":""}')" "admin setup"
+expect 409 "$(json POST /api/setup "$B" '{"key":"smoke-setup-key-0123456789","username":"x","password":"another-password-here","totp_secret":"","code":""}')" "setup closed afterwards"
 expect 200 "$(status GET /api/admin/overview "$TMP/admin.jar")" "admin overview"
 grep -q '"topics":1' "$TMP/body" || fail "overview does not count the topic"
+expect 200 "$(json PUT /api/admin/settings "$TMP/admin.jar" '{"values":{"MAX_FILE_MB":"42"}}')" "setting saved"
+expect 200 "$(status GET /api/config "$B")" "config"
+grep -q '"max_file_mb":42' "$TMP/body" || fail "saved setting not applied"
+expect 200 "$(json POST /api/admin/login "$TMP/admin2.jar" '{"username":"admin","password":"smoke-admin-pass","code":""}')" "admin login"
 expect 401 "$(status GET /api/admin/overview "$B")" "admin API needs login"
 
 echo "smoke test passed"

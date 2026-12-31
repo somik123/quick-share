@@ -2,11 +2,12 @@
 // backend requires for anything that changes state (CSRF protection).
 
 export class ApiError extends Error {
-  constructor(status, code, message, retryAfter) {
+  constructor(status, code, message, retryAfter, data) {
     super(message)
     this.status = status
     this.code = code
     this.retryAfter = retryAfter
+    this.data = data // the error response's JSON (e.g. per-field problems), if any
   }
 }
 
@@ -29,7 +30,7 @@ async function request(method, path, { json, headers, signal } = {}) {
   const data = type.includes('application/json') ? await res.json().catch(() => null) : null
   if (!res.ok) {
     throw new ApiError(res.status, data?.error || `http_${res.status}`, data?.message || `Request failed (${res.status}).`,
-      res.headers.get('Retry-After'))
+      res.headers.get('Retry-After'), data)
   }
   return { status: res.status, data, headers: res.headers }
 }

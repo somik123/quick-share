@@ -6,7 +6,6 @@ import { now } from '../../lib/clock.js'
 
 const blocks = ref([])
 const allow = ref([])
-const allowEnv = ref([])
 const form = ref({ cidr: '', minutes: 0, reason: '' })
 const allowForm = ref({ cidr: '', note: '' })
 
@@ -15,7 +14,6 @@ async function load() {
     blocks.value = (await adminGet('/api/admin/blocks')).blocks
     const a = await adminGet('/api/admin/allowlist')
     allow.value = a.allowlist
-    allowEnv.value = a.from_env
   } catch {
     // toast shown
   }
@@ -98,16 +96,13 @@ onMounted(load)
     <table class="table table-sm table-admin">
       <thead><tr><th>Address</th><th>Note</th><th>Added</th><th></th></tr></thead>
       <tbody>
-        <tr v-for="cidr in allowEnv" :key="'env-' + cidr">
-          <td class="font-monospace">{{ cidr }}</td><td class="small text-body-secondary">from IP_ALLOWLIST (change it in the settings)</td><td></td><td></td>
-        </tr>
         <tr v-for="a in allow" :key="a.id">
           <td class="font-monospace">{{ a.cidr }}</td>
           <td class="small">{{ a.note }}</td>
           <td class="small" :title="fullDate(a.created_at)">{{ timeAgo(a.created_at, now) }}</td>
           <td><button type="button" class="btn btn-sm btn-link text-danger" @click="removeAllow(a)">Remove</button></td>
         </tr>
-        <tr v-if="!allow.length && !allowEnv.length"><td colspan="4" class="text-center text-body-secondary py-3">Empty.</td></tr>
+        <tr v-if="!allow.length"><td colspan="4" class="text-center text-body-secondary py-3">Empty.</td></tr>
       </tbody>
     </table>
   </div>

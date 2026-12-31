@@ -373,7 +373,8 @@ func TestEmptyTopicsKeptByDefault(t *testing.T) {
 }
 
 func TestAdmin(t *testing.T) {
-	e := newEnv(t, map[string]string{"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD": "s3cret!"})
+	e := newEnv(t, nil)
+	e.addAdmin("boss", "s3cret-password!", "")
 	user := e.client("198.51.100.1")
 	admin := e.client("198.51.100.9")
 	expect(t, user.send("POST", "/api/topics", map[string]string{"name": "private", "password": "pw"}), 201)
@@ -382,7 +383,7 @@ func TestAdmin(t *testing.T) {
 
 	expect(t, admin.get("/api/admin/overview"), 401)
 	expect(t, admin.send("POST", "/api/admin/login", map[string]string{"username": "boss", "password": "wrong"}), 401)
-	expect(t, admin.send("POST", "/api/admin/login", map[string]string{"username": "boss", "password": "s3cret!"}), 200)
+	expect(t, admin.send("POST", "/api/admin/login", map[string]string{"username": "boss", "password": "s3cret-password!"}), 200)
 
 	ov := admin.get("/api/admin/overview").json(t)
 	if ov["stats"].(map[string]any)["topics"] != float64(2) {
@@ -413,7 +414,7 @@ func TestAdmin(t *testing.T) {
 	expect(t, admin.get("/api/admin/topics/private"), 404)
 
 	settings := string(admin.get("/api/admin/settings").body)
-	if strings.Contains(settings, "s3cret!") || !strings.Contains(settings, "MAX_FILE_MB") {
+	if strings.Contains(settings, "s3cret-password!") || strings.Contains(settings, "argon2id") || !strings.Contains(settings, "MAX_FILE_MB") {
 		t.Fatal("settings wrong or leaking")
 	}
 	act := admin.get("/api/admin/activity?kind=admin").json(t)["activity"].([]any)
@@ -426,17 +427,23 @@ func TestAdmin(t *testing.T) {
 	expect(t, admin.get("/api/admin/overview"), 401)
 }
 
-func TestAdminOffAndHashedPassword(t *testing.T) {
+func TestAdminBeforeSetup(t *testing.T) {
 	e := newEnv(t, nil)
-	expect(t, e.client("198.51.100.1").send("POST", "/api/admin/login", map[string]string{"username": "a", "password": "b"}), 404)
+	c := e.client("198.51.100.1")
+	expect(t, c.send("POST", "/api/admin/login", map[string]string{"username": "a", "password": "b"}), 404)
+	expect(t, c.get("/api/admin/overview"), 404)
+	if c.get("/api/config").json(t)["admin_enabled"] != false {
+		t.Fatal("admin_enabled before setup")
+	}
 }
 
 func TestAdminLoginLimit(t *testing.T) {
-	e := newEnv(t, map[string]string{"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD": "pw", "RATE_ADMIN_LOGIN": "2/15m"})
+	e := newEnv(t, map[string]string{"RATE_ADMIN_LOGIN": "2/15m"})
+	e.addAdmin("boss", "the-right-password", "")
 	c := e.client("203.0.113.5")
 	expect(t, c.send("POST", "/api/admin/login", map[string]string{"username": "boss", "password": "x"}), 401)
 	expect(t, c.send("POST", "/api/admin/login", map[string]string{"username": "boss", "password": "x"}), 401)
-	expect(t, c.send("POST", "/api/admin/login", map[string]string{"username": "boss", "password": "pw"}), 429)
+	expect(t, c.send("POST", "/api/admin/login", map[string]string{"username": "boss", "password": "the-right-password"}), 429)
 }
 
 func TestLiveEvents(t *testing.T) {

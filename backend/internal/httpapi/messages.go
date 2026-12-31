@@ -108,7 +108,7 @@ func (a *App) postMessage(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	var req postMessageRequest
 	// The body limit allows for the longest message in 4-byte characters, plus the envelope.
-	if !readJSON(w, r, &req, int64(a.Cfg.MessageMaxChars)*4+64<<10) {
+	if !readJSON(w, r, &req, int64(a.cfg().MessageMaxChars)*4+64<<10) {
 		return
 	}
 	t := a.requireAccess(w, r)
@@ -125,9 +125,9 @@ func (a *App) postMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "empty", "Write something or attach a file.")
 		return
 	}
-	if utf8.RuneCountInString(body) > a.Cfg.MessageMaxChars {
+	if utf8.RuneCountInString(body) > a.cfg().MessageMaxChars {
 		writeError(w, http.StatusBadRequest, "too_long",
-			"Message is too long (most "+itoa(a.Cfg.MessageMaxChars)+" characters).")
+			"Message is too long (most "+itoa(a.cfg().MessageMaxChars)+" characters).")
 		return
 	}
 	if req.Encrypted && !base64ishRE.MatchString(body) {
@@ -138,15 +138,15 @@ func (a *App) postMessage(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "Anonymous"
 	}
-	if utf8.RuneCountInString(name) > a.Cfg.AuthorNameMax {
-		writeError(w, http.StatusBadRequest, "bad_name", "Name is too long (most "+itoa(a.Cfg.AuthorNameMax)+" characters).")
+	if utf8.RuneCountInString(name) > a.cfg().AuthorNameMax {
+		writeError(w, http.StatusBadRequest, "bad_name", "Name is too long (most "+itoa(a.cfg().AuthorNameMax)+" characters).")
 		return
 	}
 	if word := a.bannedWord(name); word != "" && !a.isAdmin(r) {
 		writeError(w, http.StatusBadRequest, "bad_name", "Names can't contain \""+word+"\".")
 		return
 	}
-	if !slices.Contains(a.Cfg.ExpiryChoices, req.ExpiryMinutes) {
+	if !slices.Contains(a.cfg().ExpiryChoices, req.ExpiryMinutes) {
 		writeError(w, http.StatusBadRequest, "bad_expiry", "Pick one of the offered expiry times.")
 		return
 	}

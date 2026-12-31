@@ -1,13 +1,13 @@
 // Command quickshare runs the quick-share server.
 //
-//	quickshare                  start the server (settings from env vars)
+//	quickshare                  start the server
 //	quickshare healthcheck      exit 0 if the server answers /health (Docker health check)
-//	quickshare hash-password    read a password on stdin, print an argon2id hash for ADMIN_PASSWORD
-//	quickshare totp-setup       print a new ADMIN_TOTP_SECRET and the link for an authenticator app
+//
+// Compose settings come from environment variables; the rest are set on the admin's Settings page
+// and stored in the database (see package config). The admin account is created on the setup page.
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -39,20 +39,8 @@ func main() {
 		switch os.Args[1] {
 		case "healthcheck":
 			os.Exit(healthcheck())
-		case "hash-password":
-			os.Exit(hashPassword())
-		case "totp-setup":
-			secret := auth.NewTOTPSecret()
-			account := os.Getenv("ADMIN_USERNAME")
-			if account == "" {
-				account = "admin"
-			}
-			fmt.Println("ADMIN_TOTP_SECRET=" + secret)
-			fmt.Println("Add it to your authenticator app, or open this link / turn it into a QR code:")
-			fmt.Println(auth.TOTPURL(secret, account, "quick-share"))
-			return
 		default:
-			fmt.Fprintln(os.Stderr, "usage: quickshare [healthcheck | hash-password | totp-setup]")
+			fmt.Fprintln(os.Stderr, "usage: quickshare [healthcheck]")
 			os.Exit(2)
 		}
 	}
@@ -79,23 +67,6 @@ func healthcheck() int {
 	if resp.StatusCode != http.StatusOK {
 		return 1
 	}
-	return 0
-}
-
-func hashPassword() int {
-	fmt.Fprint(os.Stderr, "Password: ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && line == "" {
-		fmt.Fprintln(os.Stderr, "no password given")
-		return 1
-	}
-	pw := strings.TrimRight(line, "\r\n")
-	if pw == "" {
-		fmt.Fprintln(os.Stderr, "no password given")
-		return 1
-	}
-	fmt.Println(auth.HashPassword(pw))
-	fmt.Fprintln(os.Stderr, "In docker-compose.yml, write each $ as $$ (Docker Compose treats $ as a variable).")
 	return 0
 }
 
@@ -127,52 +98,112 @@ func secretKey(cfg *config.Config, log *slog.Logger) ([]byte, error) {
 	return key, nil
 }
 
-func run() error {
-	cfg, err := config.Load(os.Getenv)
+// loadSettings combines the environment with the page settings saved in the database. A saved value
+// that no longer passes the checks (e.g. after an upgrade) is dropped with a warning, so the app
+// still starts; its default applies until the admin sets it again.
+func loadSettings(st *store.Store, log *slog.Logger) (*config.Config, error) {
+	saved, err := st.Settings()
 	if err != nil {
-		return fmt.Errorf("settings:\n%w", err)
+		return nil, err
 	}
-	for _, dir := range []string{cfg.DBDir, cfg.FilesDir, cfg.LogDir} {
+	for {
+		cfg, err := config.Load(config.Lookup(os.Getenv, saved))
+		var bad config.Errors
+		if !errors.As(err, &bad) {
+			return cfg, err
+		}
+		dropped := false
+		for _, f := range bad {
+			if _, ok := saved[f.Name]; ok && config.IsPage(f.Name) {
+				log.Warn("saved setting isn't valid any more; using its default", "setting", f.Name, "problem", f.Msg)
+				delete(saved, f.Name)
+				dropped = true
+			}
+		}
+		if !dropped {
+			return nil, fmt.Errorf("settings:\n%w", err)
+		}
+		if err := st.ReplaceSettings(saved); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func run() error {
+	// The compose settings first (the page settings are in the database, opened below).
+	boot, err := config.Load(config.Lookup(os.Getenv, nil))
+	if err != nil {
+		return fmt.Errorf("settings in docker-compose.yml:\n%w", err)
+	}
+	for _, dir := range []string{boot.DBDir, boot.FilesDir, boot.LogDir} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return err
 		}
 	}
-	logFile, err := logs.NewDailyFile(cfg.LogDir, cfg.TimeZone, time.Now)
+	logFile, err := logs.NewDailyFile(boot.LogDir, boot.TimeZone, time.Now)
 	if err != nil {
 		return err
 	}
 	defer logFile.Close()
-	log := logs.New(cfg.LogLevel, cfg.TimeZone, logFile)
+	level := new(slog.LevelVar)
+	log := logs.New(level, boot.TimeZone, logFile)
 	slog.SetDefault(log)
 
-	if cfg.DevEnv {
+	if boot.DevEnv {
 		log.Warn("DEV_ENV is on: cookies work over plain HTTP. Don't use this in production.")
 	}
-	if !cfg.AdminEnabled() {
-		log.Info("admin is off (set ADMIN_USERNAME and ADMIN_PASSWORD to turn it on)")
-	} else if !auth.IsHash(cfg.AdminPassword) {
-		log.Warn("ADMIN_PASSWORD is plain text; consider a hash from `quickshare hash-password`")
+	if names := config.IgnoredEnv(os.Getenv); len(names) > 0 {
+		log.Warn("these are set in the environment but are now changed on the admin's Settings page; the environment values are ignored",
+			"settings", strings.Join(names, ","))
 	}
 
-	key, err := secretKey(cfg, log)
+	key, err := secretKey(boot, log)
 	if err != nil {
 		return err
 	}
-	database, err := db.Open(filepath.Join(cfg.DBDir, "quickshare.db"))
+	database, err := db.Open(filepath.Join(boot.DBDir, "quickshare.db"))
 	if err != nil {
 		return err
 	}
 	defer database.Close()
+	st := store.New(database, boot.FilesDir, time.Now)
 
-	st := store.New(database, cfg.FilesDir, time.Now)
-	g, err := guard.New(cfg, database, log, time.Now)
+	if boot.AdminReset {
+		had, err := st.DeleteAdminAccount()
+		if err != nil {
+			return err
+		}
+		if had {
+			log.Warn("ADMIN_RESET is on: the admin account was removed (topics and settings kept). Set it up again at /admin")
+		}
+		log.Warn("ADMIN_RESET is on: remove it from docker-compose.yml, or the admin account is removed again at every start")
+	}
+	cfg, err := loadSettings(st, log)
+	if err != nil {
+		return err
+	}
+	level.Set(logs.Level(cfg.LogLevel))
+	liveCfg := config.NewLive(cfg)
+
+	g, err := guard.New(liveCfg, database, log, time.Now)
 	if err != nil {
 		return err
 	}
 	hub := live.NewHub(time.Duration(cfg.SSEPingSeconds)*time.Second, cfg.SSEMaxPerIP)
 	app := &httpapi.App{
-		Cfg: cfg, Store: st, Guard: g, Hub: hub, Signer: auth.NewSigner(key), Log: log, Now: time.Now,
-		Static: web.FS(), DiskFree: httpapi.DiskFree,
+		Cfg: liveCfg, Env: os.Getenv, Level: level, Store: st, Guard: g, Hub: hub, Signer: auth.NewSigner(key),
+		Log: log, Now: time.Now, Static: web.FS(), DiskFree: httpapi.DiskFree,
+	}
+	if err := app.LoadAccount(); err != nil {
+		return err
+	}
+	switch {
+	case app.HasAccount() && cfg.SetupKeyOK():
+		log.Info("the admin account exists, so SETUP_KEY isn't used; you can remove it from docker-compose.yml")
+	case !app.HasAccount() && cfg.SetupKeyOK():
+		log.Info("no admin account yet: open /admin and enter SETUP_KEY to set it up")
+	case !app.HasAccount():
+		log.Warn("no admin account and no SETUP_KEY: set SETUP_KEY in docker-compose.yml and restart to set up the admin")
 	}
 	if app.Static == nil {
 		log.Warn("no frontend built into this binary: serving the API only")
@@ -180,7 +211,7 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	cleaner := &cleanup.Cleaner{Cfg: cfg, Store: st, Guard: g, Hub: hub, Log: log, Now: time.Now}
+	cleaner := &cleanup.Cleaner{Cfg: liveCfg, Store: st, Guard: g, Hub: hub, Log: log, Now: time.Now}
 	go cleaner.Run(ctx)
 
 	srv := &http.Server{

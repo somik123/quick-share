@@ -61,19 +61,22 @@ func (d *DailyFile) Close() error {
 	return d.file.Close()
 }
 
-// New returns a logger writing text lines to stdout and to file (nil = stdout only), with times in loc.
-func New(level string, loc *time.Location, file io.Writer) *slog.Logger {
-	var lv slog.Level
-	switch level {
+// Level turns LOG_LEVEL (debug, info, warn, error) into a slog level.
+func Level(name string) slog.Level {
+	switch name {
 	case "debug":
-		lv = slog.LevelDebug
+		return slog.LevelDebug
 	case "warn":
-		lv = slog.LevelWarn
+		return slog.LevelWarn
 	case "error":
-		lv = slog.LevelError
-	default:
-		lv = slog.LevelInfo
+		return slog.LevelError
 	}
+	return slog.LevelInfo
+}
+
+// New returns a logger writing text lines to stdout and to file (nil = stdout only), with times in loc,
+// at level lv (which the Settings page may change while the app runs).
+func New(lv *slog.LevelVar, loc *time.Location, file io.Writer) *slog.Logger {
 	var out io.Writer = os.Stdout
 	if file != nil {
 		out = io.MultiWriter(os.Stdout, file)

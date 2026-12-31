@@ -72,7 +72,7 @@ func newGuard(t *testing.T, env map[string]string, now *time.Time) *Guard {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	g, err := New(cfg, d, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return *now })
+	g, err := New(config.NewLive(cfg), d, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return *now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,10 @@ func TestAutoBlockDoublesThenPermanent(t *testing.T) {
 
 func TestAllowlistAndManualBlock(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	g := newGuard(t, map[string]string{"IP_ALLOWLIST": "192.0.2.0/24"}, &now)
+	g := newGuard(t, nil, &now)
+	if err := g.AllowlistAdd("192.0.2.0/24", "office"); err != nil {
+		t.Fatal(err)
+	}
 	if err := g.Block("192.0.2.0/24", "x", 0); err != nil {
 		t.Fatal(err)
 	}
@@ -166,4 +169,23 @@ func TestGeo(t *testing.T) {
 	check("198.51.100.3", true)  // unknown: let in
 	check("10.1.2.3", true)      // private: never checked
 	check("198.51.100.9", true)  // ip2country error: fail open
+}
+
+func TestSetRateKeepsSpentAllowance(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l := NewLimiter(config.Rate{N: 5, Per: time.Hour}, func() time.Time { return now })
+	for i := 0; i < 4; i++ {
+		l.Allow("k", 1)
+	}
+	l.SetRate(config.Rate{N: 2, Per: time.Hour}) // 1 left before; capped at the new maximum
+	if !l.Allow("k", 1) || l.Allow("k", 1) {
+		t.Fatal("spent allowance not kept")
+	}
+	l.SetRate(config.Rate{N: 100, Per: time.Hour})
+	if l.Allow("k", 1) {
+		t.Fatal("raising the limit refilled the bucket")
+	}
+	if !l.Allow("other", 100) {
+		t.Fatal("new key doesn't get the new maximum")
+	}
 }

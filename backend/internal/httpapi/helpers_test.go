@@ -53,15 +53,19 @@ func newEnv(t *testing.T, extra map[string]string) *testEnv {
 	e := &testEnv{t: t, now: time.Unix(1_800_000_000, 0)}
 	clock := func() time.Time { return e.now }
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	g, err := guard.New(cfg, database, log, clock)
+	liveCfg := config.NewLive(cfg)
+	g, err := guard.New(liveCfg, database, log, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st := store.New(database, cfg.FilesDir, clock)
 	hub := live.NewHub(time.Second, cfg.SSEMaxPerIP)
-	e.app = &App{Cfg: cfg, Store: st, Guard: g, Hub: hub, Signer: auth.NewSigner([]byte("test-secret-test-secret-test-sec")),
+	e.app = &App{Cfg: liveCfg, Env: func(k string) string { return vars[k] }, Store: st, Guard: g, Hub: hub, Signer: auth.NewSigner([]byte("test-secret-test-secret-test-sec")),
 		Log: log, Now: clock, DiskFree: func(string) int64 { return -1 }}
-	e.cleaner = &cleanup.Cleaner{Cfg: cfg, Store: st, Guard: g, Hub: hub, Log: log, Now: clock}
+	e.cleaner = &cleanup.Cleaner{Cfg: liveCfg, Store: st, Guard: g, Hub: hub, Log: log, Now: clock}
+	if err := e.app.LoadAccount(); err != nil {
+		t.Fatal(err)
+	}
 	e.srv = httptest.NewServer(e.app.Handler())
 	t.Cleanup(func() {
 		hub.CloseAll()
@@ -169,5 +173,17 @@ func expect(t *testing.T, r resp, status int) {
 	t.Helper()
 	if r.status != status {
 		t.Fatalf("status %d, want %d: %s", r.status, status, r.body)
+	}
+}
+
+// addAdmin creates the admin account directly in the store (as the setup page would).
+func (e *testEnv) addAdmin(username, password, totpSecret string) {
+	e.t.Helper()
+	if err := e.app.Store.CreateAdminAccount(store.AdminAccount{Username: username,
+		PasswordHash: auth.HashPassword(password), TOTPSecret: totpSecret}); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.app.LoadAccount(); err != nil {
+		e.t.Fatal(err)
 	}
 }

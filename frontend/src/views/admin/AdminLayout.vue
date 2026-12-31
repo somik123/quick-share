@@ -1,9 +1,14 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { api } from '../../lib/api.js'
 import { adminExpired } from '../../lib/admin.js'
+import { loadConfig } from '../../lib/config.js'
+import AdminSetup from './AdminSetup.vue'
 
-const status = ref('checking') // checking | login | ready | off
+const router = useRouter()
+
+const status = ref('checking') // checking | login | ready | setup
 const username = ref('')
 const password = ref('')
 const code = ref('')
@@ -20,6 +25,7 @@ const tabs = [
   { to: '/admin/activity', label: 'Activity', icon: 'bi-activity' },
   { to: '/admin/logs', label: 'Logs', icon: 'bi-journal-text' },
   { to: '/admin/settings', label: 'Settings', icon: 'bi-sliders' },
+  { to: '/admin/account', label: 'Account', icon: 'bi-person-gear' },
 ]
 
 async function check() {
@@ -28,8 +34,15 @@ async function check() {
     me.value = data.username
     status.value = 'ready'
   } catch (e) {
-    status.value = e.status === 404 ? 'off' : 'login'
+    status.value = e.status === 404 ? 'setup' : 'login' // 404: no admin account yet
   }
+}
+
+// After setup the new admin is logged in; the Settings page is the next thing to look at.
+async function setupDone() {
+  await check()
+  loadConfig()
+  if (status.value === 'ready') router.push('/admin/settings')
 }
 
 async function login() {
@@ -60,9 +73,7 @@ watch(adminExpired, () => (status.value = 'login'))
 <template>
   <div v-if="status === 'checking'" class="text-center py-5"><div class="spinner-border"></div></div>
 
-  <div v-else-if="status === 'off'" class="alert alert-info">
-    The admin account isn’t set up. Set <code>ADMIN_USERNAME</code> and <code>ADMIN_PASSWORD</code> and restart.
-  </div>
+  <AdminSetup v-else-if="status === 'setup'" @done="setupDone" />
 
   <form v-else-if="status === 'login'" class="card shadow-sm mx-auto mt-4" style="max-width: 24rem" @submit.prevent="login">
     <div class="card-body">

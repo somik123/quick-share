@@ -15,7 +15,7 @@ import (
 
 // Guard bundles the rate limiters, the block list and the allowlist.
 type Guard struct {
-	cfg *config.Config
+	cfg *config.Live
 	db  *sql.DB
 	log *slog.Logger
 	now func() time.Time
@@ -32,7 +32,7 @@ type Guard struct {
 
 	mu     sync.RWMutex
 	blocks []activeBlock
-	allow  []netip.Prefix // from the database (admin-managed); the env list is in cfg
+	allow  []netip.Prefix // the admin's allowlist (database)
 	hits   map[int64]int64
 
 	strikeMu    sync.Mutex
@@ -48,9 +48,10 @@ type activeBlock struct {
 }
 
 // New builds the guard and loads the block list and allowlist from the database.
-func New(cfg *config.Config, db *sql.DB, log *slog.Logger, now func() time.Time) (*Guard, error) {
+func New(live *config.Live, db *sql.DB, log *slog.Logger, now func() time.Time) (*Guard, error) {
+	cfg := live.Get()
 	g := &Guard{
-		cfg: cfg, db: db, log: log, now: now,
+		cfg: live, db: db, log: log, now: now,
 		API:         NewLimiter(cfg.RateAPI, now),
 		OpenIP:      NewLimiter(cfg.RateOpenPerIP, now),
 		OpenTopic:   NewLimiter(cfg.RateOpenPerTopic, now),
@@ -65,6 +66,19 @@ func New(cfg *config.Config, db *sql.DB, log *slog.Logger, now func() time.Time)
 		topicPaused: map[string]time.Time{},
 	}
 	return g, g.Reload()
+}
+
+// Apply switches the limiters and the country filter to new settings (from the Settings page).
+// Spent allowances are kept; blocks and strikes stay as they are.
+func (g *Guard) Apply(cfg *config.Config) {
+	g.API.SetRate(cfg.RateAPI)
+	g.OpenIP.SetRate(cfg.RateOpenPerIP)
+	g.OpenTopic.SetRate(cfg.RateOpenPerTopic)
+	g.Create.SetRate(cfg.RateCreateTopic)
+	g.Post.SetRate(cfg.RatePost)
+	g.UploadMB.SetRate(cfg.RateUploadMB)
+	g.AdminLogin.SetRate(cfg.RateAdminLogin)
+	g.Geo.Configure(cfg)
 }
 
 // Reload reads the active blocks and the allowlist from the database.
@@ -119,13 +133,10 @@ func (g *Guard) Reload() error {
 	return rows.Err()
 }
 
-// Exempt: IPs on IP_ALLOWLIST or the admin's allowlist are never limited or blocked.
+// Exempt: IPs on the admin's allowlist are never limited or blocked.
 func (g *Guard) Exempt(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
-	}
-	if inAny(ip, g.cfg.IPAllowlist) {
-		return true
 	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -184,7 +195,7 @@ func (g *Guard) Strike(ip netip.Addr, what string) {
 	if shouldLog {
 		g.lastLogged[logKey] = now
 	}
-	if g.cfg.AutoBlock && count >= g.cfg.AutoBlockStrikes {
+	if g.cfg.Get().AutoBlock && count >= g.cfg.Get().AutoBlockStrikes {
 		delete(g.strikes, ip)
 	}
 	g.strikeMu.Unlock()
@@ -193,7 +204,7 @@ func (g *Guard) Strike(ip netip.Addr, what string) {
 		g.Activity("rate_limit", ip.String(), what)
 		g.log.Info("rate limit", "ip", ip.String(), "what", what)
 	}
-	if g.cfg.AutoBlock && count >= g.cfg.AutoBlockStrikes {
+	if g.cfg.Get().AutoBlock && count >= g.cfg.Get().AutoBlockStrikes {
 		prefix := netip.PrefixFrom(ip, ip.BitLen())
 		if _, err := g.AutoBlock(prefix, fmt.Sprintf("%d rate-limit hits in an hour (last: %s)", count, what)); err != nil {
 			g.log.Error("auto block failed", "ip", ip.String(), "err", err)
@@ -215,8 +226,8 @@ func (g *Guard) AutoBlock(prefix netip.Prefix, reason string) (time.Time, error)
 	}
 	var expires sql.NullInt64
 	var until time.Time
-	if count < g.cfg.AutoBlockPermanentAfter {
-		minutes := float64(g.cfg.BlockMinutes) * math.Pow(2, float64(count-1))
+	if count < g.cfg.Get().AutoBlockPermanentAfter {
+		minutes := float64(g.cfg.Get().BlockMinutes) * math.Pow(2, float64(count-1))
 		until = now.Add(time.Duration(minutes) * time.Minute)
 		expires = sql.NullInt64{Int64: until.Unix(), Valid: true}
 	}
@@ -230,7 +241,7 @@ func (g *Guard) AutoBlock(prefix netip.Prefix, reason string) (time.Time, error)
 	}
 	how := "permanently"
 	if !until.IsZero() {
-		how = "until " + until.In(g.cfg.TimeZone).Format("2006-01-02 15:04")
+		how = "until " + until.In(g.cfg.Get().TimeZone).Format("2006-01-02 15:04")
 	}
 	g.Activity("block", prefix.Addr().String(), fmt.Sprintf("blocked %s (%s; block #%d)", how, reason, count))
 	g.log.Warn("ip blocked", "ip", prefix.String(), "until", how, "count", count, "reason", reason)

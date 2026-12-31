@@ -25,8 +25,8 @@ var topicNameRE = regexp.MustCompile(`^[a-z0-9_-]+$`)
 func (a *App) normalizeTopicName(name string) (string, string) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	n := utf8.RuneCountInString(name)
-	if n < a.Cfg.TopicNameMin || n > a.Cfg.TopicNameMax {
-		return "", "Topic names are " + itoa(a.Cfg.TopicNameMin) + " to " + itoa(a.Cfg.TopicNameMax) + " characters long."
+	if n < a.cfg().TopicNameMin || n > a.cfg().TopicNameMax {
+		return "", "Topic names are " + itoa(a.cfg().TopicNameMin) + " to " + itoa(a.cfg().TopicNameMax) + " characters long."
 	}
 	if !topicNameRE.MatchString(name) {
 		return "", "Topic names may use only letters, numbers, - and _."
@@ -39,7 +39,7 @@ func (a *App) normalizeTopicName(name string) (string, string) {
 
 func (a *App) bannedWord(s string) string {
 	s = strings.ToLower(s)
-	for _, w := range a.Cfg.BannedWords {
+	for _, w := range a.cfg().BannedWords {
 		if strings.Contains(s, w) {
 			return w
 		}
@@ -95,11 +95,11 @@ func (a *App) requireAccess(w http.ResponseWriter, r *http.Request) *store.Topic
 func (a *App) topicCookiePath(name string) string { return "/api/topics/" + name + "/" }
 
 func (a *App) setTopicCookie(w http.ResponseWriter, t *store.Topic) {
-	maxAge := time.Duration(a.Cfg.TopicAccessDays) * 24 * time.Hour
+	maxAge := time.Duration(a.cfg().TopicAccessDays) * 24 * time.Hour
 	val := a.Signer.Sign("topic", a.Now().Add(maxAge), strconv.FormatInt(t.ID, 10), strconv.FormatInt(t.PasswordVersion, 10))
 	http.SetCookie(w, &http.Cookie{
 		Name: topicCookie, Value: val, Path: a.topicCookiePath(t.Name), MaxAge: int(maxAge.Seconds()),
-		HttpOnly: true, Secure: !a.Cfg.DevEnv, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: !a.cfg().DevEnv, SameSite: http.SameSiteStrictMode,
 	})
 }
 
@@ -110,7 +110,7 @@ type topicInfoResponse struct {
 }
 
 func (a *App) getConfig(w http.ResponseWriter, r *http.Request) {
-	c := a.Cfg
+	c := a.cfg()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"topic_name_min":         c.TopicNameMin,
 		"topic_name_max":         c.TopicNameMax,
@@ -127,7 +127,7 @@ func (a *App) getConfig(w http.ResponseWriter, r *http.Request) {
 		"image_jpeg_quality":     c.ImageJPEGQuality,
 		"pbkdf2_iterations":      c.EncryptionPBKDF2Iterations,
 		"poll_fallback_seconds":  c.PollFallbackSeconds,
-		"admin_enabled":          c.AdminEnabled(),
+		"admin_enabled":          a.account() != nil,
 	})
 }
 
@@ -139,7 +139,7 @@ type createTopicRequest struct {
 func (a *App) createTopic(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	admin := a.isAdmin(r)
-	if !a.Cfg.AllowTopicCreate && !admin {
+	if !a.cfg().AllowTopicCreate && !admin {
 		writeError(w, http.StatusForbidden, "create_disabled", "Only the admin can create topics here.")
 		return
 	}
@@ -152,7 +152,7 @@ func (a *App) createTopic(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_name", msg)
 		return
 	}
-	if a.Cfg.RequireTopicPassword && req.Password == "" {
+	if a.cfg().RequireTopicPassword && req.Password == "" {
 		writeError(w, http.StatusBadRequest, "password_required", "New topics need a password.")
 		return
 	}
@@ -232,6 +232,6 @@ func (a *App) closeTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: topicCookie, Value: "", Path: a.topicCookiePath(name), MaxAge: -1,
-		HttpOnly: true, Secure: !a.Cfg.DevEnv, SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: !a.cfg().DevEnv, SameSite: http.SameSiteStrictMode})
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -59,9 +59,9 @@ func (a *App) uploadFile(w http.ResponseWriter, r *http.Request) {
 	if t == nil {
 		return
 	}
-	maxBytes := a.Cfg.MaxFileMB * mb
+	maxBytes := a.cfg().MaxFileMB * mb
 	if r.ContentLength > maxBytes+mb {
-		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Files can be at most "+itoa(int(a.Cfg.MaxFileMB))+" MB.")
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Files can be at most "+itoa(int(a.cfg().MaxFileMB))+" MB.")
 		return
 	}
 	estimate := max(r.ContentLength, 0)
@@ -113,13 +113,13 @@ func (a *App) uploadFile(w http.ResponseWriter, r *http.Request) {
 		origName = cleanFileName(part.FileName())
 		tmpPath, size, err = a.saveTemp(part, maxBytes)
 		if errors.Is(err, errTooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Files can be at most "+itoa(int(a.Cfg.MaxFileMB))+" MB.")
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Files can be at most "+itoa(int(a.cfg().MaxFileMB))+" MB.")
 			return
 		}
 		if err != nil {
 			var mbe *http.MaxBytesError
 			if errors.As(err, &mbe) {
-				writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Files can be at most "+itoa(int(a.Cfg.MaxFileMB))+" MB.")
+				writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Files can be at most "+itoa(int(a.cfg().MaxFileMB))+" MB.")
 				return
 			}
 			writeError(w, http.StatusBadRequest, "bad_upload", "Upload was cut off.")
@@ -144,7 +144,7 @@ func (a *App) uploadFile(w http.ResponseWriter, r *http.Request) {
 	f := &store.File{
 		ID: auth.RandomID(16), TopicID: t.ID, OriginalName: origName, StoredName: auth.RandomHex(16),
 		Size: size, Encrypted: encrypted, CreatedAt: a.Now().Unix(), IP: ip.String(),
-		ExpiresAt: a.Now().Add(time.Duration(a.Cfg.OrphanFileMinutes) * time.Minute).Unix(),
+		ExpiresAt: a.Now().Add(time.Duration(a.cfg().OrphanFileMinutes) * time.Minute).Unix(),
 	}
 	finalTmp := tmpPath
 	switch {
@@ -154,8 +154,8 @@ func (a *App) uploadFile(w http.ResponseWriter, r *http.Request) {
 	case fields["kind"] == "image":
 		processed := tmpPath + ".img"
 		res, err := images.Process(tmpPath, processed, images.Options{
-			Resize: a.Cfg.ImageResize, MaxPx: a.Cfg.ImageMaxPx, JPEGQuality: a.Cfg.ImageJPEGQuality,
-			StripMetadata: a.Cfg.ImageStripMetadata, MaxSourcePixels: a.Cfg.ImageMaxSourceMPixel * 1_000_000,
+			Resize: a.cfg().ImageResize, MaxPx: a.cfg().ImageMaxPx, JPEGQuality: a.cfg().ImageJPEGQuality,
+			StripMetadata: a.cfg().ImageStripMetadata, MaxSourcePixels: a.cfg().ImageMaxSourceMPixel * 1_000_000,
 		})
 		switch {
 		case errors.Is(err, images.ErrNotImage):
@@ -210,7 +210,7 @@ var errTooLarge = errors.New("file too large")
 
 // saveTemp streams a file part to FILES_DIR/tmp (same volume, so it can be renamed into place).
 func (a *App) saveTemp(src io.Reader, maxBytes int64) (string, int64, error) {
-	dir := filepath.Join(a.Cfg.FilesDir, "tmp")
+	dir := filepath.Join(a.cfg().FilesDir, "tmp")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", 0, err
 	}
@@ -249,17 +249,17 @@ func sniffFile(path string) string {
 
 // quotaProblem returns why adding size bytes isn't allowed ("" = fine).
 func (a *App) quotaProblem(t *store.Topic, size int64) string {
-	if a.Cfg.TopicMaxMB > 0 && t.BytesUsed+size > a.Cfg.TopicMaxMB*mb {
-		return "This topic's storage is full (" + itoa(int(a.Cfg.TopicMaxMB)) + " MB). Delete some files first."
+	if a.cfg().TopicMaxMB > 0 && t.BytesUsed+size > a.cfg().TopicMaxMB*mb {
+		return "This topic's storage is full (" + itoa(int(a.cfg().TopicMaxMB)) + " MB). Delete some files first."
 	}
-	if a.Cfg.StorageMaxMB > 0 {
+	if a.cfg().StorageMaxMB > 0 {
 		total, err := a.Store.TotalFileBytes()
-		if err == nil && total+size > a.Cfg.StorageMaxMB*mb {
+		if err == nil && total+size > a.cfg().StorageMaxMB*mb {
 			return "The server's file storage is full. Try again later."
 		}
 	}
-	if a.DiskFree != nil && a.Cfg.MinFreeDiskMB > 0 {
-		if free := a.DiskFree(a.Cfg.FilesDir); free >= 0 && free-size < a.Cfg.MinFreeDiskMB*mb {
+	if a.DiskFree != nil && a.cfg().MinFreeDiskMB > 0 {
+		if free := a.DiskFree(a.cfg().FilesDir); free >= 0 && free-size < a.cfg().MinFreeDiskMB*mb {
 			return "The server is low on disk space. Try again later."
 		}
 	}

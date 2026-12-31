@@ -26,6 +26,7 @@ export const router = createRouter({
         { path: 'activity', component: () => import('./views/admin/AdminActivity.vue') },
         { path: 'logs', component: () => import('./views/admin/AdminLogs.vue') },
         { path: 'settings', component: () => import('./views/admin/AdminSettings.vue') },
+        { path: 'account', component: () => import('./views/admin/AdminAccount.vue') },
       ],
     },
     // old links: /<box name>

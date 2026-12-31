@@ -16,14 +16,15 @@ export async function adminGet(path) {
   }
 }
 
-export async function adminSend(method, path, json) {
+// quiet: no toast (the form shows the error itself).
+export async function adminSend(method, path, json, { quiet = false } = {}) {
   try {
     const fn = { POST: api.post, PUT: api.put }[method]
     const res = fn ? await fn(path, json) : await api.del(path)
     return res.data
   } catch (e) {
     if (e.status === 401) adminExpired.value++
-    else showToast(e.message, 'error')
+    else if (!quiet) showToast(e.message, 'error')
     throw e
   }
 }

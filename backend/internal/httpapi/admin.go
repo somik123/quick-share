@@ -37,12 +37,12 @@ func (a *App) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/activity", a.admin(a.adminActivity))
 	mux.HandleFunc("GET /api/admin/logs", a.admin(a.adminLogs))
 	mux.HandleFunc("GET /api/admin/logs/download", a.admin(a.adminLogDownload))
-	mux.HandleFunc("GET /api/admin/settings", a.admin(a.adminSettings))
+	a.accountRoutes(mux)
 }
 
 // adminSession returns the logged-in admin's session (nil when not logged in), sliding its expiry.
 func (a *App) adminSession(r *http.Request) *store.AdminSession {
-	if !a.Cfg.AdminEnabled() {
+	if a.account() == nil {
 		return nil
 	}
 	c, err := r.Cookie(adminCookie)
@@ -55,7 +55,7 @@ func (a *App) adminSession(r *http.Request) *store.AdminSession {
 	}
 	now := a.Now().Unix()
 	if now-s.LastSeenAt >= 60 {
-		a.Store.ExtendAdminSession(s.TokenHash, now, now+int64(a.Cfg.AdminSessionHours)*3600)
+		a.Store.ExtendAdminSession(s.TokenHash, now, now+int64(a.cfg().AdminSessionHours)*3600)
 	}
 	return s
 }
@@ -64,8 +64,8 @@ func (a *App) isAdmin(r *http.Request) bool { return a.adminSession(r) != nil }
 
 func (a *App) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.Cfg.AdminEnabled() {
-			writeError(w, http.StatusNotFound, "admin_off", "The admin account isn't set up (ADMIN_USERNAME, ADMIN_PASSWORD).")
+		if a.account() == nil {
+			writeError(w, http.StatusNotFound, "setup_needed", "There is no admin account yet. Open /admin to set it up.")
 			return
 		}
 		if !a.isAdmin(r) {
@@ -88,8 +88,9 @@ type adminLoginRequest struct {
 }
 
 func (a *App) adminLogin(w http.ResponseWriter, r *http.Request) {
-	if !a.Cfg.AdminEnabled() {
-		writeError(w, http.StatusNotFound, "admin_off", "The admin account isn't set up.")
+	acc := a.account()
+	if acc == nil {
+		writeError(w, http.StatusNotFound, "setup_needed", "There is no admin account yet. Open /admin to set it up.")
 		return
 	}
 	ip := clientIP(r)
@@ -101,14 +102,9 @@ func (a *App) adminLogin(w http.ResponseWriter, r *http.Request) {
 		tooMany(w, a.Guard.AdminLogin.RetryAfter(ip.String()))
 		return
 	}
-	userOK := auth.EqualStrings(req.Username, a.Cfg.AdminUsername)
-	var passOK bool
-	if auth.IsHash(a.Cfg.AdminPassword) {
-		passOK = auth.VerifyPassword(a.Cfg.AdminPassword, req.Password)
-	} else {
-		passOK = auth.EqualStrings(req.Password, a.Cfg.AdminPassword)
-	}
-	codeOK := a.Cfg.AdminTOTPSecret == "" || auth.CheckTOTP(a.Cfg.AdminTOTPSecret, req.Code, a.Now())
+	userOK := auth.EqualStrings(req.Username, acc.Username)
+	passOK := auth.VerifyPassword(acc.PasswordHash, req.Password)
+	codeOK := acc.TOTPSecret == "" || auth.CheckTOTP(acc.TOTPSecret, req.Code, a.Now())
 	if !userOK || !passOK || !codeOK {
 		a.Guard.Activity("admin_login_failed", ip.String(), "user "+strconv.Quote(truncate(req.Username, 40)))
 		a.Log.Warn("admin login failed", "ip", ip.String())
@@ -116,20 +112,28 @@ func (a *App) adminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Guard.AdminLogin.Reset(ip.String())
+	if !a.startAdminSession(w, r) {
+		return
+	}
+	a.adminDid(r, "logged in")
+	writeJSON(w, http.StatusOK, map[string]any{"username": acc.Username})
+}
+
+// startAdminSession logs this browser in as admin (cookie + session row). false = already answered.
+func (a *App) startAdminSession(w http.ResponseWriter, r *http.Request) bool {
 	token := auth.RandomID(32)
 	now := a.Now().Unix()
 	if err := a.Store.CreateAdminSession(store.AdminSession{
 		TokenHash: auth.SHA256Hex(token), CreatedAt: now, LastSeenAt: now,
-		ExpiresAt: now + int64(a.Cfg.AdminSessionHours)*3600, IP: ip.String(),
+		ExpiresAt: now + int64(a.cfg().AdminSessionHours)*3600, IP: clientIP(r).String(),
 		UserAgent: truncate(r.UserAgent(), 300),
 	}); err != nil {
 		a.serverError(w, r, err)
-		return
+		return false
 	}
-	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: token, Path: "/", HttpOnly: true, Secure: !a.Cfg.DevEnv,
+	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: token, Path: "/", HttpOnly: true, Secure: !a.cfg().DevEnv,
 		SameSite: http.SameSiteStrictMode, MaxAge: 30 * 24 * 3600}) // the server-side expiry is what counts
-	a.adminDid(r, "logged in")
-	writeJSON(w, http.StatusOK, map[string]any{"username": a.Cfg.AdminUsername})
+	return true
 }
 
 func (a *App) adminLogout(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +141,7 @@ func (a *App) adminLogout(w http.ResponseWriter, r *http.Request) {
 		a.Store.DeleteAdminSession(auth.SHA256Hex(c.Value))
 	}
 	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
-		Secure: !a.Cfg.DevEnv, SameSite: http.SameSiteStrictMode})
+		Secure: !a.cfg().DevEnv, SameSite: http.SameSiteStrictMode})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -149,7 +153,8 @@ func truncate(s string, n int) string {
 }
 
 func (a *App) adminMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"username": a.Cfg.AdminUsername, "totp": a.Cfg.AdminTOTPSecret != ""})
+	acc := a.account()
+	writeJSON(w, http.StatusOK, map[string]any{"username": acc.Username, "totp": acc.TOTPSecret != ""})
 }
 
 func (a *App) adminOverview(w http.ResponseWriter, r *http.Request) {
@@ -160,17 +165,17 @@ func (a *App) adminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	var free int64 = -1
 	if a.DiskFree != nil {
-		free = a.DiskFree(a.Cfg.FilesDir)
+		free = a.DiskFree(a.cfg().FilesDir)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"stats":            st,
-		"storage_max_mb":   a.Cfg.StorageMaxMB,
-		"topic_max_mb":     a.Cfg.TopicMaxMB,
+		"storage_max_mb":   a.cfg().StorageMaxMB,
+		"topic_max_mb":     a.cfg().TopicMaxMB,
 		"disk_free_bytes":  free,
-		"min_free_disk_mb": a.Cfg.MinFreeDiskMB,
+		"min_free_disk_mb": a.cfg().MinFreeDiskMB,
 		"live_connections": a.Hub.Count(),
 		"geo_filter":       a.Guard.Geo.Enabled(),
-		"auto_block":       a.Cfg.AutoBlock,
+		"auto_block":       a.cfg().AutoBlock,
 	})
 }
 
@@ -235,7 +240,7 @@ func (a *App) adminTopicPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_password", "Password is too long.")
 		return
 	}
-	if req.Password == "" && a.Cfg.RequireTopicPassword {
+	if req.Password == "" && a.cfg().RequireTopicPassword {
 		writeError(w, http.StatusBadRequest, "password_required", "Topics need a password (REQUIRE_TOPIC_PASSWORD).")
 		return
 	}
@@ -381,11 +386,7 @@ func (a *App) adminAllowlist(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, r, err)
 		return
 	}
-	env := make([]string, 0, len(a.Cfg.IPAllowlist))
-	for _, p := range a.Cfg.IPAllowlist {
-		env = append(env, p.String())
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"allowlist": list, "from_env": env})
+	writeJSON(w, http.StatusOK, map[string]any{"allowlist": list})
 }
 
 type allowRequest struct {
@@ -434,7 +435,7 @@ func (a *App) adminActivity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) adminLogs(w http.ResponseWriter, r *http.Request) {
-	days, err := logs.Days(a.Cfg.LogDir)
+	days, err := logs.Days(a.cfg().LogDir)
 	if err != nil {
 		days = nil
 	}
@@ -446,7 +447,7 @@ func (a *App) adminLogs(w http.ResponseWriter, r *http.Request) {
 	var lines []string
 	truncated := false
 	if day != "" {
-		lines, truncated, err = logs.Read(a.Cfg.LogDir, day, q.Get("level"), truncate(q.Get("q"), 200), 2000)
+		lines, truncated, err = logs.Read(a.cfg().LogDir, day, q.Get("level"), truncate(q.Get("q"), 200), 2000)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			writeError(w, http.StatusBadRequest, "bad_day", "Can't read the log for that day.")
 			return
@@ -463,7 +464,7 @@ func (a *App) adminLogs(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) adminLogDownload(w http.ResponseWriter, r *http.Request) {
 	day := r.URL.Query().Get("day")
-	p := logs.Path(a.Cfg.LogDir, day)
+	p := logs.Path(a.cfg().LogDir, day)
 	if p == "" {
 		writeError(w, http.StatusBadRequest, "bad_day", "Give the day as YYYY-MM-DD.")
 		return
@@ -477,8 +478,4 @@ func (a *App) adminLogDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="quickshare-`+day+`.log"`)
 	http.ServeContent(w, r, "", time.Time{}, f)
-}
-
-func (a *App) adminSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"settings": a.Cfg.Settings()})
 }

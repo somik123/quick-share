@@ -16,18 +16,23 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/somik123/quick-share/backend/internal/auth"
 	"github.com/somik123/quick-share/backend/internal/config"
 	"github.com/somik123/quick-share/backend/internal/guard"
 	"github.com/somik123/quick-share/backend/internal/live"
+	"github.com/somik123/quick-share/backend/internal/logs"
 	"github.com/somik123/quick-share/backend/internal/store"
 )
 
 // App holds everything the handlers need.
 type App struct {
-	Cfg    *config.Config
+	Cfg    *config.Live        // active settings (the Settings page replaces them)
+	Env    func(string) string // environment, for the compose settings when page settings change
+	Level  *slog.LevelVar      // log level, changed with LOG_LEVEL (nil = not changeable)
 	Store  *store.Store
 	Guard  *guard.Guard
 	Hub    *live.Hub
@@ -38,6 +43,39 @@ type App struct {
 
 	// DiskFree returns free bytes on the files volume (-1 = unknown).
 	DiskFree func(path string) int64
+
+	acct    atomic.Pointer[store.AdminAccount] // cached admin account (nil = none yet)
+	setupMu sync.Mutex                         // one setup or settings change at a time
+}
+
+// cfg is the active settings; read it again for each use.
+func (a *App) cfg() *config.Config { return a.Cfg.Get() }
+
+// account is the admin account, or nil before setup.
+func (a *App) account() *store.AdminAccount { return a.acct.Load() }
+
+// LoadAccount reads the admin account into the cache (at start and after every change).
+func (a *App) LoadAccount() error {
+	acc, err := a.Store.GetAdminAccount()
+	if errors.Is(err, store.ErrNotFound) {
+		a.acct.Store(nil)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	a.acct.Store(acc)
+	return nil
+}
+
+// Apply makes cfg the active settings and passes them to the parts that keep their own copy.
+func (a *App) Apply(cfg *config.Config) {
+	a.Cfg.Set(cfg)
+	a.Guard.Apply(cfg)
+	a.Hub.SetLimits(time.Duration(cfg.SSEPingSeconds)*time.Second, cfg.SSEMaxPerIP)
+	if a.Level != nil {
+		a.Level.Set(logs.Level(cfg.LogLevel))
+	}
 }
 
 type ctxKey int
@@ -114,7 +152,7 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 
 func (a *App) withClientIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := guard.ClientIP(r, a.Cfg.TrustedProxies)
+		ip := guard.ClientIP(r, a.cfg().TrustedProxies)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ipKey, ip)))
 	})
 }
@@ -163,7 +201,7 @@ func (a *App) csrfProblem(r *http.Request) string {
 	if origin == "" {
 		return ""
 	}
-	if want := a.Cfg.PublicOrigin(); want != "" {
+	if want := a.cfg().PublicOrigin(); want != "" {
 		if !strings.EqualFold(origin, want) {
 			return "Request from another site."
 		}
@@ -285,3 +323,6 @@ func (a *App) serverError(w http.ResponseWriter, r *http.Request, err error) {
 	a.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	writeError(w, http.StatusInternalServerError, "server_error", "Something went wrong.")
 }
+
+// HasAccount tells whether the admin account has been set up.
+func (a *App) HasAccount() bool { return a.account() != nil }
