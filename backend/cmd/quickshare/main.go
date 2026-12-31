@@ -95,7 +95,7 @@ func hashPassword() int {
 		return 1
 	}
 	fmt.Println(auth.HashPassword(pw))
-	fmt.Fprintln(os.Stderr, "In .env, write each $ as $$ (Docker Compose treats $ as a variable).")
+	fmt.Fprintln(os.Stderr, "In docker-compose.yml, write each $ as $$ (Docker Compose treats $ as a variable).")
 	return 0
 }
 

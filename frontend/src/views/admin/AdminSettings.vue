@@ -11,7 +11,7 @@ onMounted(async () => {
 <template>
   <div>
     <p class="small text-body-secondary">
-      The active settings. Change them in <code>.env</code> / <code>docker-compose.yml</code> and restart the container.
+      The active settings. Change them in the <code>environment</code> section of <code>docker-compose.yml</code>, then run <code>docker compose up -d</code>.
     </p>
     <table class="table table-sm">
       <thead><tr><th>Variable</th><th>Value</th></tr></thead>
