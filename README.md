@@ -14,16 +14,17 @@ The server is one Go program (SQLite, no outside services), with the Vue fronten
 
 ## Run it
 
+Every setting is in [docker-compose.yml](docker-compose.yml), already set to its default. Set at least `PUBLIC_URL` and the admin login, then:
+
 ```sh
-cp .env.example .env        # set PUBLIC_URL and the admin login; everything else has defaults
 docker compose up -d
 ```
 
 Data lives in three named volumes: `quickshare_db` (the database and the generated secret key), `quickshare_files` (uploads) and `quickshare_logs`.
 
-No port is published. Put the app behind your HTTPS reverse proxy: uncomment the `networks` lines in `docker-compose.yml` with the proxy's Docker network, then send the site to `http://quick-share:8080`.
+The app is published on port 8080 of the host (change the left number under `ports` to use another). Put it behind your HTTPS reverse proxy, which connects to `http://<host IP>:8080`. The port serves plain HTTP, so the host should sit in a private network, with only the proxy reachable from the internet.
 
-To try it on your own machine, publish port 8080 (`HTTP_PUBLISH_PORT`) and use plain HTTP:
+To try it on your own machine over plain HTTP, turn on `DEV_ENV` with the dev file:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d     # http://localhost:8080
@@ -33,13 +34,15 @@ To build from source instead of pulling the image, add `-f docker-compose.build.
 
 ### Admin login
 
-Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env`. It is better to store a hash than the password itself:
+Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `docker-compose.yml`. It is better to store a hash than the password itself:
 
 ```sh
 docker run --rm -i somik123/quick-share hash-password      # type the password, then Enter
 ```
 
-Put the hash in `.env` **in single quotes** (or with each `$` written as `$$`), because Compose treats `$` as a variable: `ADMIN_PASSWORD='$argon2id$v=19$...'`.
+In `docker-compose.yml`, write **each `$` in the hash as `$$`**, because Compose treats `$` as a variable: `ADMIN_PASSWORD: '$$argon2id$$v=19$$...'`.
+
+The admin password, TOTP secret and `SECRET_KEY` then live in your `docker-compose.yml`, so keep the server's copy of that file private.
 
 For a second factor, `docker run --rm somik123/quick-share totp-setup` prints a secret for `ADMIN_TOTP_SECRET` and a link to add to an authenticator app.
 
@@ -47,14 +50,14 @@ For a second factor, `docker run --rm somik123/quick-share totp-setup` prints a 
 
 ```nginx
 location / {
-    proxy_pass http://quick-share:8080;
+    proxy_pass http://<host IP>:8080;       # the published port
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     client_max_body_size 110m;              # at least MAX_FILE_MB
 }
 location ~ ^/api/topics/[^/]+/events$ {     # live updates (Server-Sent Events)
-    proxy_pass http://quick-share:8080;
+    proxy_pass http://<host IP>:8080;       # the published port
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_buffering off;
@@ -62,11 +65,11 @@ location ~ ^/api/topics/[^/]+/events$ {     # live updates (Server-Sent Events)
 }
 ```
 
-The app trusts `X-Forwarded-For` only from `TRUSTED_PROXIES`, which defaults to the private ranges where a proxy in Docker sits. If live updates can't get through a proxy, the page falls back to checking every 30 seconds.
+The app trusts `X-Forwarded-For` only from `TRUSTED_PROXIES`, which defaults to the private ranges (where a proxy on the same private network sits). If live updates can't get through a proxy, the page falls back to checking every 30 seconds.
 
 ## Settings
 
-All settings are environment variables, read from `.env`. Every one has a default. [.env.example](.env.example) lists them all, with their defaults and what they do. The admin area shows the active values, with secrets hidden.
+All settings are environment variables, set in the `environment` section of [docker-compose.yml](docker-compose.yml). It lists every one with its default and what it does; an empty value also means the default. The admin area shows the active values, with secrets hidden.
 
 Notes:
 
